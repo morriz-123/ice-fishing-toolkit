@@ -1,6 +1,7 @@
 -- Ice Fishing Simulator Toolkit
--- Safe client-side tracker UI. Designed as a LocalScript in your own Roblox experience.
--- It does NOT manipulate server data, grant items/currency, or bypass game protections.
+-- Client-side tracker and tester UI for use in an experience you develop.
+-- Catch Control exposes BindableEvents for your own fishing systems to connect.
+-- It does not modify another experience's server state or bypass game protections.
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -19,7 +20,8 @@ local theme = {
     text = Color3.fromRGB(238, 245, 250),
     muted = Color3.fromRGB(160, 180, 195),
     green = Color3.fromRGB(90, 205, 140),
-    red = Color3.fromRGB(220, 95, 95)
+    red = Color3.fromRGB(220, 95, 95),
+    orange = Color3.fromRGB(255, 145, 35)
 }
 
 local gui = Instance.new("ScreenGui")
@@ -67,8 +69,8 @@ end
 
 local main = Instance.new("Frame")
 main.Name = "Main"
-main.Size = UDim2.fromOffset(590, 405)
-main.Position = UDim2.new(0.5, -295, 0.5, -202)
+main.Size = UDim2.fromOffset(590, 430)
+main.Position = UDim2.new(0.5, -295, 0.5, -215)
 main.BackgroundColor3 = theme.bg
 main.BorderSizePixel = 0
 main.Parent = gui
@@ -140,6 +142,7 @@ local function newPage(name)
     page.CanvasSize = UDim2.new(0, 0, 0, 0)
     page.Visible = false
     page.Parent = content
+
     local layout = Instance.new("UIListLayout")
     layout.Padding = UDim.new(0, 8)
     layout.SortOrder = Enum.SortOrder.LayoutOrder
@@ -171,11 +174,12 @@ local function addText(parent, text, height)
     return item
 end
 
+-- Dashboard
 local dashboard = newPage("Dashboard")
 addText(dashboard, "Welcome, " .. player.DisplayName .. "!", 34)
 addText(dashboard, "Live values are read only when the experience exposes them in leaderstats.", 48)
-
 local statsLabel = addText(dashboard, "Checking player stats...", 54)
+
 local function refreshStats()
     local stats = player:FindFirstChild("leaderstats")
     if not stats then
@@ -198,8 +202,10 @@ task.spawn(function()
     end
 end)
 
+-- Fish Log
 local fishPage = newPage("Fish Log")
 addText(fishPage, "FISH CATCH LOG  |  Enter catches manually", 34)
+
 local fishName = Instance.new("TextBox")
 fishName.Size = UDim2.new(1, -8, 0, 34)
 fishName.BackgroundColor3 = theme.panel2
@@ -213,18 +219,18 @@ fishName.TextSize = 13
 fishName.Parent = fishPage
 corner(fishName, 7)
 
-local rarity = Instance.new("TextBox")
-rarity.Size = UDim2.new(1, -8, 0, 34)
-rarity.BackgroundColor3 = theme.panel2
-rarity.BorderSizePixel = 0
-rarity.Font = Enum.Font.Gotham
-rarity.PlaceholderText = "Rarity (Common, Rare, Gold, Void...)"
-rarity.Text = ""
-rarity.TextColor3 = theme.text
-rarity.PlaceholderColor3 = theme.muted
-rarity.TextSize = 13
-rarity.Parent = fishPage
-corner(rarity, 7)
+local fishRarity = Instance.new("TextBox")
+fishRarity.Size = UDim2.new(1, -8, 0, 34)
+fishRarity.BackgroundColor3 = theme.panel2
+fishRarity.BorderSizePixel = 0
+fishRarity.Font = Enum.Font.Gotham
+fishRarity.PlaceholderText = "Rarity (Common, Uncommon, Rare, Epic...)"
+fishRarity.Text = ""
+fishRarity.TextColor3 = theme.text
+fishRarity.PlaceholderColor3 = theme.muted
+fishRarity.TextSize = 13
+fishRarity.Parent = fishPage
+corner(fishRarity, 7)
 
 local fishLog = addText(fishPage, "No catches logged this session.", 80)
 local catches = {}
@@ -242,14 +248,15 @@ end
 local addCatch = button(fishPage, "ADD CATCH", UDim2.new(1, -8, 0, 34), UDim2.new(), theme.accent)
 addCatch.MouseButton1Click:Connect(function()
     local n = fishName.Text:gsub("^%s+", ""):gsub("%s+$", "")
-    local r = rarity.Text:gsub("^%s+", ""):gsub("%s+$", "")
+    local r = fishRarity.Text:gsub("^%s+", ""):gsub("%s+$", "")
     if n == "" then fishLog.Text = "Enter a fish name first."; return end
     table.insert(catches, n .. (r ~= "" and ("  [" .. r .. "]") or ""))
     fishName.Text = ""
-    rarity.Text = ""
+    fishRarity.Text = ""
     updateFishLog()
 end)
 
+-- Upgrades
 local upgradePage = newPage("Upgrades")
 addText(upgradePage, "UPGRADE CHECKLIST", 34)
 addText(upgradePage, "Tick items as you unlock or upgrade them. This checklist is session-only.", 44)
@@ -277,6 +284,7 @@ for _, itemName in ipairs(checklist) do
     end)
 end
 
+-- Routes
 local routePage = newPage("Routes")
 addText(routePage, "ROUTE PLANNER", 34)
 addText(routePage, "Saved route coordinates are notes only. Teleporting is not performed by this toolkit.", 48)
@@ -298,9 +306,130 @@ corner(routeBox, 7)
 addText(routePage, "Previously supplied route points:", 30)
 addText(routePage, "1. 153.0, 5543.1, 330.1\n2. 205.7, 5533.1, 470.5\n3. 328.6, 5532.9, 424.2\n4. 392.2, 5479.4, 261.5", 95)
 
+-- Catch Control: settings are held in Lua variables for this session only.
+local catchPage = newPage("Catch Control")
+addText(catchPage, "CATCH TEST CONTROLS", 34)
+addText(catchPage, "Choose the minimum rarity to keep. These settings reset when this LocalScript restarts.", 48)
+
+local rarityLevels = {"Common", "Uncommon", "Rare", "Epic", "Legendary", "Exotic"}
+local rarityIndex = 4 -- Epic default
+local actionOptions = {"Automatic release", "Keep fish"}
+local actionIndex = 1
+local perfectCatchEnabled = true
+
+local rarityButton = button(catchPage, "MINIMUM RARITY: Epic", UDim2.new(1, -8, 0, 38), UDim2.new(), theme.accent)
+local actionButton = button(catchPage, "ACTION: Automatic release", UDim2.new(1, -8, 0, 38), UDim2.new(), theme.panel2)
+local perfectButton = button(catchPage, "PERFECT CATCH: ON", UDim2.new(1, -8, 0, 38), UDim2.new(), theme.green)
+
+addText(catchPage, "PERFECT CATCH BAR PREVIEW (visual test only)", 34)
+local previewBack = Instance.new("Frame")
+previewBack.Size = UDim2.new(1, -8, 0, 22)
+previewBack.BackgroundColor3 = Color3.fromRGB(65, 65, 65)
+previewBack.BorderSizePixel = 0
+previewBack.Parent = catchPage
+corner(previewBack, 7)
+
+local previewFill = Instance.new("Frame")
+previewFill.Size = UDim2.new(1, 0, 1, 0)
+previewFill.BackgroundColor3 = theme.orange
+previewFill.BorderSizePixel = 0
+previewFill.Parent = previewBack
+corner(previewFill, 7)
+
+local previewStatus = addText(catchPage, "Preview is full. This does not change the live game's fishing bar.", 46)
+addText(catchPage, "GAME INTEGRATION", 30)
+local integrationStatus = addText(catchPage, "Waiting for your game's fishing code to connect. No game remotes are guessed or called.", 58)
+
+-- BindableEvent bridge for scripts in an experience you develop.
+-- Your own minigame can fire FishCaught(name, rarity). Connect ReleaseRequested
+-- to your legitimate release function, and use ConfigurationChanged to read
+-- the Perfect Catch setting inside your own fishing minigame.
+local bridge = Instance.new("Folder")
+bridge.Name = "IceFishingToolkitBridge"
+bridge.Parent = gui
+
+local fishCaughtEvent = Instance.new("BindableEvent")
+fishCaughtEvent.Name = "FishCaught"
+fishCaughtEvent.Parent = bridge
+
+local releaseRequestedEvent = Instance.new("BindableEvent")
+releaseRequestedEvent.Name = "ReleaseRequested"
+releaseRequestedEvent.Parent = bridge
+
+local configurationChangedEvent = Instance.new("BindableEvent")
+configurationChangedEvent.Name = "ConfigurationChanged"
+configurationChangedEvent.Parent = bridge
+
+local function currentConfig()
+    return {
+        minimumRarity = rarityLevels[rarityIndex],
+        action = actionOptions[actionIndex],
+        perfectCatch = perfectCatchEnabled
+    }
+end
+
+local function publishConfig()
+    configurationChangedEvent:Fire(currentConfig())
+end
+
+local function refreshCatchControls()
+    rarityButton.Text = "MINIMUM RARITY: " .. rarityLevels[rarityIndex] .. "  (click to cycle)"
+    actionButton.Text = "ACTION: " .. actionOptions[actionIndex] .. "  (click to cycle)"
+    perfectButton.Text = "PERFECT CATCH: " .. (perfectCatchEnabled and "ON" or "OFF")
+    perfectButton.BackgroundColor3 = perfectCatchEnabled and theme.green or theme.panel2
+    previewFill.Size = UDim2.new(perfectCatchEnabled and 1 or 0.42, 0, 1, 0)
+    previewStatus.Text = perfectCatchEnabled
+        and "Preview bar is 100% full. Visual preview only; live minigame integration is required."
+        or "Preview bar is at 42%. Visual preview only."
+    publishConfig()
+end
+
+rarityButton.MouseButton1Click:Connect(function()
+    rarityIndex = (rarityIndex % #rarityLevels) + 1
+    refreshCatchControls()
+end)
+
+actionButton.MouseButton1Click:Connect(function()
+    actionIndex = (actionIndex % #actionOptions) + 1
+    refreshCatchControls()
+end)
+
+perfectButton.MouseButton1Click:Connect(function()
+    perfectCatchEnabled = not perfectCatchEnabled
+    refreshCatchControls()
+end)
+
+fishCaughtEvent.Event:Connect(function(caughtFishName, caughtRarity)
+    local name = tostring(caughtFishName or "Unknown fish")
+    local rarityName = tostring(caughtRarity or "")
+    local caughtIndex
+
+    for index, level in ipairs(rarityLevels) do
+        if string.lower(level) == string.lower(rarityName) then
+            caughtIndex = index
+            break
+        end
+    end
+
+    if not caughtIndex then
+        integrationStatus.Text = "Received " .. name .. ", but rarity '" .. rarityName .. "' is not recognised."
+        return
+    end
+
+    if caughtIndex < rarityIndex and actionOptions[actionIndex] == "Automatic release" then
+        integrationStatus.Text = "Release requested for " .. name .. " (" .. rarityName .. "). Your game's release handler must process this event."
+        releaseRequestedEvent:Fire(name, rarityName)
+    else
+        integrationStatus.Text = "Keeping " .. name .. " (" .. rarityName .. ")."
+    end
+end)
+
+refreshCatchControls()
+
+-- Settings
 local settingsPage = newPage("Settings")
 addText(settingsPage, "SETTINGS", 34)
-addText(settingsPage, "This toolkit only reads public client-side information and stores trackers for this session.", 55)
+addText(settingsPage, "This toolkit reads public client-side information and stores trackers for this session.", 55)
 local refreshButton = button(settingsPage, "REFRESH PLAYER STATS", UDim2.new(1, -8, 0, 36), UDim2.new(), theme.accent)
 refreshButton.MouseButton1Click:Connect(refreshStats)
 local hideButton = button(settingsPage, "HIDE / SHOW WINDOW", UDim2.new(1, -8, 0, 36), UDim2.new(), theme.panel2)
@@ -309,7 +438,7 @@ hideButton.MouseButton1Click:Connect(function()
     content.Visible = not content.Visible
 end)
 
-local tabs = {"Dashboard", "Fish Log", "Upgrades", "Routes", "Settings"}
+local tabs = {"Dashboard", "Fish Log", "Upgrades", "Routes", "Catch Control", "Settings"}
 local tabButtons = {}
 local function showPage(name)
     for pageName, page in pairs(pages) do
